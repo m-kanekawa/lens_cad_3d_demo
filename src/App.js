@@ -1,5 +1,3 @@
-// 完成版
-
 import React, { useMemo } from "react";
 import * as THREE from "three";
 import { Canvas } from "@react-three/fiber";
@@ -40,45 +38,52 @@ function Center(p) {
 }
 
 function LensRight(p) {
-  if (p.radius === 0) {
-    return <Center {...p} />;
-  } else if (p.radius > 0) {
-    return (
-      <mesh>
-        <Addition a>
-          <Center {...p} />
-          <Side
-            dia_out={p.dia_out}
-            thickness={p.thickness}
-            radius={p.radius}
-            dia_in={p.dia_in}
-            depth={p.depth_R}
-            pos={p.posR}
-            color={p.color}
-          />
-        </Addition>
-        <meshBasicMaterial color={p.color} wireframe />
-      </mesh>
-    );
-  } else if (p.radius < 0) {
-    return (
-      <mesh>
-        <Subtraction a>
-          <Center {...p} />
-          <Side
-            dia_out={p.dia_out}
-            thickness={p.thickness}
-            radius={p.radius}
-            dia_in={p.dia_in}
-            depth={p.depth_R}
-            pos={p.posR}
-            color={p.color}
-          />
-        </Subtraction>
-        <meshBasicMaterial color={p.color} wireframe />
-      </mesh>
-    );
-  }
+  const geometry = useMemo(() => {
+    const points = [];
+    const rOut = p.dia_out / 2;
+    const rIn = p.dia_in / 2;
+
+    // 1. 左面（平面）の中心から外周へ
+    points.push(new THREE.Vector2(0, p.posSt));
+    points.push(new THREE.Vector2(rOut, p.posSt));
+
+    // 2. 外周の側面（コバ厚部分）を右端まで
+    points.push(new THREE.Vector2(rOut, p.posEd));
+
+    // 3. 有効径（dia_in）までの平らな縁部分（dia_out > dia_in の場合）
+    if (rOut > rIn) {
+      points.push(new THREE.Vector2(rIn, p.posEd));
+    }
+
+    // 4. 右面（有効径の端から光軸中心 r=0 までのレンズ面）
+    if (p.radius === 0) {
+      // 平面の場合
+      points.push(new THREE.Vector2(0, p.posEd));
+    } else {
+      // 球面の場合：32分割して滑らかな曲線プロファイルを生成
+      const segments = 32;
+      const R = Math.abs(p.radius);
+      const sign = Math.sign(p.radius); // 凸面(+1) / 凹面(-1)
+
+      for (let i = 1; i <= segments; i++) {
+        const r = rIn * (1 - i / segments);
+        const x = p.posR + sign * Math.sqrt(Math.max(0, R * R - r * r));
+        points.push(new THREE.Vector2(r, x));
+      }
+    }
+
+    // Y軸周りに64分割で回転体を生成
+    const geo = new THREE.LatheGeometry(points, 64);
+    // LatheGeometryはY軸が回転軸なので、Z軸周りに-90度回転させてX軸（光軸）に合わせる
+    geo.rotateZ(-Math.PI / 2);
+    return geo;
+  }, [p.dia_out, p.dia_in, p.posSt, p.posEd, p.radius, p.posR]);
+
+  return (
+    <mesh geometry={geometry}>
+      <meshBasicMaterial color={p.color} wireframe />
+    </mesh>
+  );
 }
 
 // --- スネルの法則による3Dベクトル屈折計算 ---
@@ -95,7 +100,16 @@ function refractVector(I, N, eta) {
 }
 
 // --- 光線追跡（Ray Tracing）コンポーネント ---
-function RayTracer({ dia_in, radius, posR, posSt, thickness, ior, rayCount, rayLength }) {
+function RayTracer({
+  dia_in,
+  radius,
+  posR,
+  posSt,
+  thickness,
+  ior,
+  rayCount,
+  rayLength,
+}) {
   const rays = useMemo(() => {
     const paths = [];
     const maxR = (dia_in / 2) * 0.95; // 有効径の95%以内を通す
@@ -173,12 +187,7 @@ function RayTracer({ dia_in, radius, posR, posSt, thickness, ior, rayCount, rayL
   return (
     <group>
       {rays.map((pts, idx) => (
-        <Line
-          key={idx}
-          points={pts}
-          color="#ffaa00"
-          lineWidth={2}
-        />
+        <Line key={idx} points={pts} color="#ffaa00" lineWidth={2} />
       ))}
     </group>
   );
@@ -191,9 +200,15 @@ export default function App() {
       dia_in: { value: 2.7, min: 0, max: 10, step: 0.1 },
       thickness: { value: 1.5, min: 0, max: 10, step: 0.1 },
       radius: { value: 2.1, min: -10, max: 10, step: 0.1 },
-      ior: { label: "Nd", value: 1.52, min: 1.0, max: 2.5, step: 0.01 },
+      ior: {
+        label: "Nd",
+        value: 1.52,
+        min: 1.0,
+        max: 2.5,
+        step: 0.01,
+      },
       rayCount: { label: "Ray Count", value: 9, min: 1, max: 31, step: 2 },
-      rayLength: { label: "Ray Length", value: 8, min: 1, max: 20, step: 0.5 }
+      rayLength: { label: "Ray Length", value: 8, min: 1, max: 20, step: 0.5 },
     };
   }, []);
 
